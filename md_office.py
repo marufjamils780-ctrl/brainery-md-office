@@ -10,6 +10,7 @@ import requests
 import pandas as pd
 from datetime import datetime
 import streamlit as st
+import streamlit.components.v1 as components
 from PIL import Image, ImageDraw, ImageFont
 import edge_tts
 from moviepy.editor import ImageClip, AudioFileClip, concatenate_videoclips, CompositeVideoClip
@@ -80,7 +81,6 @@ def save_job(job_data):
     with open(JOBS_FILE, "w", encoding="utf-8") as f:
         json.dump(jobs[:30], f, ensure_ascii=False, indent=2)
 
-# বাংলা ফন্ট অটো-ডাউনলোড (যাতে ব্যানারে বাংলা লেখা না ভাঙে)
 BENGALI_FONT_PATH = "/tmp/NotoSansBengali-Bold.ttf"
 if not os.path.exists(BENGALI_FONT_PATH):
     try:
@@ -94,7 +94,7 @@ if not os.path.exists(BENGALI_FONT_PATH):
 with st.sidebar:
     st.title("👑 MD Executive Office")
     st.caption("Managing Director: Md Maruf Hasan, CSAA")
-    st.success("☁️ 24/7 Cloud & Background Ready")
+    st.success("☁️ 24/7 Cloud & Live Voice Ready")
 
     selected_name = st.selectbox("প্রতিষ্ঠান (Project) নির্বাচন করুন:", list(PROJECTS.keys()))
     selected_project = PROJECTS[selected_name]
@@ -117,31 +117,13 @@ with st.sidebar:
         st.caption("ভল্টে থাকা ফাইল: " + ", ".join(existing_files))
 
     st.divider()
-    voice_lang = st.radio("মোশন ভিডিও পুরুষ কণ্ঠ:", ["Bengali Male (Pradeep)", "English Male (Andrew)"])
-    voice_code = "bn-BD-PradeepNeural" if "Bengali" in voice_lang else "en-US-AndrewNeural"
-
-def accurate_voice_decode(audio_bytes: bytes) -> str:
-    from google import genai
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-    prompt = (
-        "You are an expert Bangladeshi Bengali & English executive transcriptionist for Md Maruf Hasan (Brainery E-Learning BD, AAOIFI, Islamic Banking). "
-        "Listen carefully to exact Bengali verb endings (e.g., distinguish 'আছি' vs 'আছো', 'করবো' vs 'করো') and English terms (AAOIFI, CPSS, CPAAGE, Facebook, LinkedIn, YouTube). "
-        "Return ONLY the exact, clean transcribed text."
-    )
-    for m in ["gemini-3.8-flash", "gemini-3.8-flash-lite"]:
-        for _ in range(3):
-            try:
-                resp = client.models.generate_content(
-                    model=m,
-                    contents=[prompt, genai.types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav")]
-                )
-                return resp.text.strip()
-            except Exception as e:
-                if "503" in str(e) or "429" in str(e):
-                    time.sleep(2)
-                    continue
-                break
-    raise RuntimeError("সার্ভার সাময়িক ব্যস্ত—নিচের বক্সে লিখে অর্ডার দিন।")
+    voice_lang = st.radio("মোশন ভিডিও কণ্ঠ:", ["Bengali Male (Pradeep)", "English Male (Andrew)", "Arabic Male (Hamed)"])
+    if "Bengali" in voice_lang:
+        voice_code = "bn-BD-PradeepNeural"
+    elif "Arabic" in voice_lang:
+        voice_code = "ar-SA-HamedNeural"
+    else:
+        voice_code = "en-US-AndrewNeural"
 
 def get_smart_font(text: str, size: int = 38):
     if re.search(r"[\u0980-\u09FF]", text) and os.path.exists(BENGALI_FONT_PATH):
@@ -282,8 +264,9 @@ def run_background_worker(job_id: str, company_name: str, company_ctx: str, fold
 
         if is_video:
             vid_agent = Agent(role="Video Director Shakil", goal="Output strict JSON for motion video.", backstory=company_ctx, llm=fast_llm, max_iter=3)
+            lang_label = "Bengali" if "Bengali" in v_lang else ("Arabic" if "Arabic" in v_lang else "English")
             t_vid = Task(
-                description=f"Order: {order_text}. Output ONLY valid JSON: {{\"yt_title\":\"...\",\"yt_description\":\"...\",\"scenes\":[{{\"narration\":\"({'Bengali' if 'Bengali' in v_lang else 'English'})\",\"image_prompt\":\"English prompt\",\"screen_text\":\"Title\",\"sub_text\":\"Sub\"}}]}} (6-8 scenes).",
+                description=f"Order: {order_text}. Output ONLY valid JSON: {{\"yt_title\":\"...\",\"yt_description\":\"...\",\"scenes\":[{{\"narration\":\"({lang_label})\",\"image_prompt\":\"English prompt\",\"screen_text\":\"Title\",\"sub_text\":\"Sub\"}}]}} (6-8 scenes).",
                 expected_output="Valid JSON", agent=vid_agent
             )
             raw = re.sub(r"^```json|^```|```$", "", str(Crew(agents=[vid_agent], tasks=[t_vid]).kickoff()).strip(), flags=re.MULTILINE).strip()
@@ -325,26 +308,116 @@ def run_background_worker(job_id: str, company_name: str, company_ctx: str, fold
         job["status"] = f"❌ এরর: {e}"
     save_job(job)
 
+# ==========================================
+# মূল ড্যাশবোর্ড UI (রিয়েল-টাইম লাইভ ভয়েস ট্যাবসহ)
+# ==========================================
 st.header(f"👑 {selected_name} — 24/7 Cloud MD Command Center")
 st.caption("অর্ডার দিয়ে ল্যাপটপ শাটডাউন ও নেট অফ করে চলে গেলেও ক্লাউড ব্যাকএন্ডে আপনার এজেন্টরা কাজ শেষ করে রাখবে।")
 
-st.subheader("🎙️ স্মার্ট ভয়েস কমান্ড (বলুন ➔ লেখা যাচাই করুন ➔ অর্ডার দিন)")
-audio_val = st.audio_input("মাইক্রোফোনে স্পষ্টভাবে বলুন (বাংলা বা ইংরেজি)")
-if audio_val is not None:
-    audio_bytes = audio_val.read()
-    if st.session_state.get("last_audio") != audio_bytes:
-        with st.spinner("কনটেক্সট-অ্যাওয়ার এআই দিয়ে ডিকোড হচ্ছে..."):
-            try:
-                decoded = accurate_voice_decode(audio_bytes)
-                st.session_state["last_audio"] = audio_bytes
-                st.session_state["voice_text_box"] = decoded
-            except Exception as e:
-                st.warning(str(e))
+st.subheader("🎙️ রিয়েল-টাইম লাইভ ভয়েস ডিকোডার (কথা বলুন, সাথে সাথে নিচে লেখা উঠবে)")
+
+live_voice_html = """
+<div style="background:#0f172a; padding:16px; border-radius:12px; border:1px solid #334155; color:white; font-family:sans-serif;">
+  <div style="display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; align-items:center;">
+    <span style="font-size:14px; color:#94a3b8; margin-right:6px;">ভাষা নির্বাচন:</span>
+    <button id="lang_bn" onclick="setLang('bn-BD', this)" class="lbtn active" style="padding:7px 14px; border-radius:8px; border:1px solid #10b981; background:#10b981; color:#000; font-weight:bold; cursor:pointer;">🇧🇩 বাংলা</button>
+    <button id="lang_en" onclick="setLang('en-US', this)" class="lbtn" style="padding:7px 14px; border-radius:8px; border:1px solid #475569; background:#1e293b; color:#fff; cursor:pointer;">🇺🇸 English</button>
+    <button id="lang_ar" onclick="setLang('ar-SA', this)" class="lbtn" style="padding:7px 14px; border-radius:8px; border:1px solid #475569; background:#1e293b; color:#fff; cursor:pointer;">🇸🇦 العربية</button>
+    <button id="lang_ur" onclick="setLang('ur-PK', this)" class="lbtn" style="padding:7px 14px; border-radius:8px; border:1px solid #475569; background:#1e293b; color:#fff; cursor:pointer;">🇵🇰 اردو</button>
+  </div>
+
+  <div style="display:flex; gap:10px; margin-bottom:10px; flex-wrap:wrap;">
+    <button id="btnStart" onclick="startDictation()" style="padding:10px 18px; border-radius:8px; border:none; background:#2563eb; color:white; font-weight:bold; cursor:pointer;">🎙️ বলা শুরু করুন (Start Live)</button>
+    <button id="btnStop" onclick="stopDictation()" style="padding:10px 16px; border-radius:8px; border:none; background:#dc2626; color:white; font-weight:bold; cursor:pointer;">⏹️ থামুন</button>
+    <button onclick="copyToOrder()" style="padding:10px 16px; border-radius:8px; border:none; background:#f59e0b; color:#000; font-weight:bold; cursor:pointer;">📋 লেখা কপি করুন</button>
+    <button onclick="clearBox()" style="padding:10px 14px; border-radius:8px; border:1px solid #475569; background:transparent; color:#cbd5e1; cursor:pointer;">🗑️ মুছুন</button>
+  </div>
+
+  <div id="status" style="font-size:13px; color:#38bdf8; margin-bottom:6px;">স্ট্যাটাস: প্রস্তুত (ভাষা সিলেক্ট করে 'বলা শুরু করুন' চাপুন)</div>
+  <textarea id="liveBox" rows="3" placeholder="আপনি যা বলবেন, সাথে সাথে এখানে লাইভ টাইপ হতে থাকবে..." style="width:100%; padding:10px; border-radius:8px; border:1px solid #475569; background:#1e293b; color:#f8fafc; font-size:16px; box-sizing:border-box;"></textarea>
+</div>
+
+<script>
+let currentLang = 'bn-BD';
+let recognition = null;
+let finalTranscript = '';
+
+function setLang(lang, btn) {
+  currentLang = lang;
+  document.querySelectorAll('.lbtn').forEach(b => {
+    b.style.background = '#1e293b';
+    b.style.color = '#fff';
+    b.style.borderColor = '#475569';
+  });
+  btn.style.background = '#10b981';
+  btn.style.color = '#000';
+  btn.style.borderColor = '#10b981';
+  document.getElementById('liveBox').dir = (lang.startsWith('ar') || lang.startsWith('ur')) ? 'rtl' : 'ltr';
+  document.getElementById('status').innerText = 'ভাষা নির্বাচিত: ' + btn.innerText;
+  if (recognition) { stopDictation(); startDictation(); }
+}
+
+function startDictation() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    document.getElementById('status').innerText = '⚠️ এই ব্রাউজারে লাইভ ভয়েস সাপোর্ট নেই, Chrome বা Edge ব্যবহার করুন।';
+    return;
+  }
+  finalTranscript = document.getElementById('liveBox').value;
+  if (finalTranscript && !finalTranscript.endsWith(' ')) finalTranscript += ' ';
+
+  recognition = new SpeechRecognition();
+  recognition.lang = currentLang;
+  recognition.continuous = true;
+  recognition.interimResults = true;
+
+  recognition.onstart = () => {
+    document.getElementById('status').innerText = '🔴 শুনছি... কথা বলুন, নিচে লাইভ লেখা উঠছে';
+  };
+  recognition.onresult = (event) => {
+    let interim = '';
+    for (let i = event.resultIndex; i < event.results.length; ++i) {
+      if (event.results[i].isFinal) {
+        finalTranscript += event.results[i][0].transcript + ' ';
+      } else {
+        interim += event.results[i][0].transcript;
+      }
+    }
+    document.getElementById('liveBox').value = finalTranscript + interim;
+  };
+  recognition.onerror = (e) => {
+    document.getElementById('status').innerText = '⚠️ মাইক্রোফোন অনুমতি দিন (' + e.error + ')';
+  };
+  recognition.start();
+}
+
+function stopDictation() {
+  if (recognition) {
+    recognition.stop();
+    recognition = null;
+    document.getElementById('status').innerText = '✅ থামানো হয়েছে। এবার "লেখা কপি করুন" চেপে নিচের অর্ডার বক্সে পেস্ট করুন।';
+  }
+}
+
+function copyToOrder() {
+  const box = document.getElementById('liveBox');
+  box.select();
+  navigator.clipboard.writeText(box.value);
+  document.getElementById('status').innerText = '✅ কপি হয়েছে! নিচের অর্ডার বক্সে Paste (Ctrl+V) করে অর্ডার দিন।';
+}
+
+function clearBox() {
+  finalTranscript = '';
+  document.getElementById('liveBox').value = '';
+}
+</script>
+"""
+
+components.html(live_voice_html, height=235)
 
 order_input = st.text_area(
-    "আপনার অর্ডার (ভয়েস থেকে এখানে আসবে—প্রয়োজনে এডিট করে বা সরাসরি লিখে বাটন চাপুন):",
-    value=st.session_state.get("voice_text_box", ""),
-    height=90,
+    "আপনার অর্ডার (ওপরের লাইভ বক্স থেকে কপি করে এখানে পেস্ট করুন অথবা সরাসরি লিখুন):",
+    height=95,
     placeholder="যেমন: 'AAOIFI CPSS মক টেস্ট নিয়ে ৩০ দিনের ফেসবুক ও লিংকডইন ড্রাফট বানাও'..."
 )
 
@@ -360,7 +433,6 @@ if st.button("🚀 ২৪/৭ ক্লাউড এজেন্টদের অ
         )
         t.start()
         st.success(f"✅ অর্ডার ক্লাউড ব্যাকএন্ডে জমা হয়েছে (ID: {jid})! আপনি এখন ল্যাপটপ শাটডাউন ও নেট অফ করে চলে যেতে পারেন—পরে ঢুকে নিচে ডাউনলোড করতে পারবেন।")
-        st.session_state["voice_text_box"] = ""
 
 st.divider()
 
