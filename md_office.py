@@ -1,31 +1,399 @@
-FROM python:3.11-slim
+import os
+import re
+import glob
+import json
+import time
+import asyncio
+import threading
+import urllib.parse
+import requests
+import pandas as pd
+from datetime import datetime
+import streamlit as st
+from PIL import Image, ImageDraw, ImageFont
+import edge_tts
+from moviepy.editor import ImageClip, AudioFileClip, concatenate_videoclips, CompositeVideoClip
+from crewai import Agent, Task, Crew, Process, LLM
+from crewai.tools import tool
+from docx import Document
+from pypdf import PdfReader
+from fpdf import FPDF
+from duckduckgo_search import DDGS
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg \
-    fonts-dejavu-core \
-    curl \
-    && mkdir -p /usr/share/fonts/truetype/noto \
-    && curl -fsSL https://github.com/google/fonts/raw/main/ofl/notosansbengali/NotoSansBengali%5Bwdth%2Cwght%5D.ttf -o /usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf \
-    && rm -rf /var/lib/apt/lists/*
+st.set_page_config(page_title="MD Executive AI Office — 24/7 Cloud Studio", page_icon="👑", layout="wide")
 
-RUN pip install --no-cache-dir \
-    streamlit \
-    crewai \
-    google-genai \
-    python-docx \
-    pypdf \
-    pillow \
-    requests \
-    edge-tts \
-    moviepy==1.0.3 \
-    imageio-ffmpeg \
-    fpdf \
-    pandas \
-    openpyxl \
-    duckduckgo-search
+API_KEY = os.environ.get("GEMINI_API_KEY", "")
+if not API_KEY:
+    with st.sidebar:
+        API_KEY = st.text_input("🔑 Gemini API Key দিন:", type="password")
+if API_KEY:
+    os.environ["GEMINI_API_KEY"] = API_KEY
 
-WORKDIR /app
-COPY . /app
+BASE_DATA_DIR = "/tmp/brainery_office" if os.path.exists("/tmp") and os.name != "nt" else "projects"
+os.makedirs(BASE_DATA_DIR, exist_ok=True)
 
-EXPOSE 7860
-CMD ["python", "-m", "streamlit", "run", "md_office.py", "--server.port=7860", "--server.address=0.0.0.0"]
+PROJECTS = {
+    "Brainery E-Learning BD": {
+        "folder": "1_Brainery_ELearning_BD",
+        "context": "Leading Islamic Finance & AAOIFI certification prep platform in Bangladesh (CPSS, CPAAGE), bilingual mock tests (1500 BDT / 15 USD), corporate workshops, WhatsApp: 01516019476."
+    },
+    "Brainery Digital Madrasah": {
+        "folder": "2_Brainery_Digital_Madrasah",
+        "context": "Modern online Islamic education academy offering structured Quran, Arabic language, Fiqh, and Shari'ah courses in Bengali and Arabic."
+    },
+    "Brainery Publications": {
+        "folder": "3_Brainery_Publications",
+        "context": "Specialized publishing house for Islamic banking, Shari'ah standards, academic research, and professional books in Bangladesh."
+    },
+    "Institute of Research Network & Consultancy": {
+        "folder": "4_Research_Network_Consultancy",
+        "context": "Academic research training institute, thesis mentorship, AI research workshops (Elicit), public lectures, and Shari'ah/financial advisory."
+    }
+}
+
+for p in PROJECTS.values():
+    os.makedirs(f"{BASE_DATA_DIR}/{p['folder']}/assets", exist_ok=True)
+    os.makedirs(f"{BASE_DATA_DIR}/{p['folder']}/outputs", exist_ok=True)
+    os.makedirs(f"{BASE_DATA_DIR}/{p['folder']}/temp_media", exist_ok=True)
+
+JOBS_FILE = f"{BASE_DATA_DIR}/background_jobs.json"
+
+def load_jobs():
+    if os.path.exists(JOBS_FILE):
+        try:
+            with open(JOBS_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return []
+    return []
+
+def save_job(job_data):
+    jobs = load_jobs()
+    updated = False
+    for i, j in enumerate(jobs):
+        if j["id"] == job_data["id"]:
+            jobs[i] = job_data
+            updated = True
+            break
+    if not updated:
+        jobs.insert(0, job_data)
+    with open(JOBS_FILE, "w", encoding="utf-8") as f:
+        json.dump(jobs[:30], f, ensure_ascii=False, indent=2)
+
+# বাংলা ফন্ট অটো-ডাউনলোড (যাতে ব্যানারে বাংলা লেখা না ভাঙে)
+BENGALI_FONT_PATH = "/tmp/NotoSansBengali-Bold.ttf"
+if not os.path.exists(BENGALI_FONT_PATH):
+    try:
+        r = requests.get("https://github.com/google/fonts/raw/main/ofl/notosansbengali/NotoSansBengali%5Bwdth%2Cwght%5D.ttf", timeout=15)
+        if r.status_code == 200:
+            with open(BENGALI_FONT_PATH, "wb") as f:
+                f.write(r.content)
+    except Exception:
+        pass
+
+with st.sidebar:
+    st.title("👑 MD Executive Office")
+    st.caption("Managing Director: Md Maruf Hasan, CSAA")
+    st.success("☁️ 24/7 Cloud & Background Ready")
+
+    selected_name = st.selectbox("প্রতিষ্ঠান (Project) নির্বাচন করুন:", list(PROJECTS.keys()))
+    selected_project = PROJECTS[selected_name]
+    project_dir = f"{BASE_DATA_DIR}/{selected_project['folder']}"
+    assets_dir = f"{project_dir}/assets"
+    outputs_dir = f"{project_dir}/outputs"
+    temp_dir = f"{project_dir}/temp_media"
+
+    st.divider()
+    st.subheader("📎 ফাইল ভল্ট (বই / লোগো / প্রচ্ছদ)")
+    uploaded_files = st.file_uploader("PDF, DOCX, TXT বা ছবি দিন", type=["pdf", "docx", "txt", "png", "jpg", "jpeg"], accept_multiple_files=True)
+    if uploaded_files:
+        for uf in uploaded_files:
+            with open(os.path.join(assets_dir, uf.name), "wb") as f:
+                f.write(uf.getbuffer())
+        st.success(f"{len(uploaded_files)}টি ফাইল যুক্ত হয়েছে!")
+
+    existing_files = [os.path.basename(f) for f in glob.glob(f"{assets_dir}/*")]
+    if existing_files:
+        st.caption("ভল্টে থাকা ফাইল: " + ", ".join(existing_files))
+
+    st.divider()
+    voice_lang = st.radio("মোশন ভিডিও পুরুষ কণ্ঠ:", ["Bengali Male (Pradeep)", "English Male (Andrew)"])
+    voice_code = "bn-BD-PradeepNeural" if "Bengali" in voice_lang else "en-US-AndrewNeural"
+
+def accurate_voice_decode(audio_bytes: bytes) -> str:
+    from google import genai
+    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    prompt = (
+        "You are an expert Bangladeshi Bengali & English executive transcriptionist for Md Maruf Hasan (Brainery E-Learning BD, AAOIFI, Islamic Banking). "
+        "Listen carefully to exact Bengali verb endings (e.g., distinguish 'আছি' vs 'আছো', 'করবো' vs 'করো') and English terms (AAOIFI, CPSS, CPAAGE, Facebook, LinkedIn, YouTube). "
+        "Return ONLY the exact, clean transcribed text."
+    )
+    for m in ["gemini-3.8-flash", "gemini-3.8-flash-lite"]:
+        for _ in range(3):
+            try:
+                resp = client.models.generate_content(
+                    model=m,
+                    contents=[prompt, genai.types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav")]
+                )
+                return resp.text.strip()
+            except Exception as e:
+                if "503" in str(e) or "429" in str(e):
+                    time.sleep(2)
+                    continue
+                break
+    raise RuntimeError("সার্ভার সাময়িক ব্যস্ত—নিচের বক্সে লিখে অর্ডার দিন।")
+
+def get_smart_font(text: str, size: int = 38):
+    if re.search(r"[\u0980-\u09FF]", text) and os.path.exists(BENGALI_FONT_PATH):
+        return ImageFont.truetype(BENGALI_FONT_PATH, size)
+    fp = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+    return ImageFont.truetype(fp, size) if os.path.exists(fp) else ImageFont.load_default()
+
+def generate_pro_banner(prompt: str, save_path: str, headline: str = "", subtext: str = "", banner_type: str = "facebook_square", logo_dir: str = ""):
+    size_map = {"facebook_square": (1080, 1080), "linkedin_wide": (1200, 627), "youtube_hd": (1280, 720)}
+    w, h = size_map.get(banner_type, (1280, 720))
+    clean_prompt = urllib.parse.quote(f"{prompt}, corporate luxury aesthetic, deep navy and gold accents, clean composition, no text")
+    url = f"https://image.pollinations.ai/prompt/{clean_prompt}?width={w}&height={h}&nologo=true&seed={datetime.now().microsecond}"
+    try:
+        resp = requests.get(url, timeout=30)
+        if resp.status_code == 200:
+            with open(save_path, "wb") as f:
+                f.write(resp.content)
+        else:
+            Image.new("RGB", (w, h), color=(15, 35, 65)).save(save_path)
+    except Exception:
+        Image.new("RGB", (w, h), color=(15, 35, 65)).save(save_path)
+
+    base = Image.open(save_path).convert("RGBA").resize((w, h))
+    overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    box_top = int(h * 0.70)
+    draw.rectangle([(0, box_top), (w, h)], fill=(10, 22, 42, 225))
+    draw.rectangle([(0, box_top), (w, box_top + 6)], fill=(212, 175, 55, 255))
+
+    if headline:
+        draw.text((45, box_top + 25), headline[:65], fill=(255, 255, 255, 255), font=get_smart_font(headline, int(w * 0.036)))
+    if subtext:
+        draw.text((45, box_top + int(h * 0.11)), subtext[:85], fill=(230, 210, 150, 255), font=get_smart_font(subtext, int(w * 0.024)))
+
+    logos = glob.glob(f"{logo_dir}/*logo*.png") + glob.glob(f"{logo_dir}/*logo*.jpg")
+    if logos:
+        try:
+            lg = Image.open(logos[0]).convert("RGBA")
+            lg.thumbnail((int(w * 0.14), int(w * 0.14)))
+            base.paste(lg, (w - lg.width - 35, 30), lg)
+        except Exception:
+            pass
+    Image.alpha_composite(base, overlay).convert("RGB").save(save_path)
+    return save_path
+
+async def _tts_async(text: str, voice: str, out_mp3: str):
+    await edge_tts.Communicate(text, voice).save(out_mp3)
+
+def build_motion_video(scenes: list, voice: str, out_mp4: str, temp_folder: str, logo_folder: str):
+    clips = []
+    for idx, sc in enumerate(scenes):
+        img_path = os.path.join(temp_folder, f"scene_{idx}.png")
+        aud_path = os.path.join(temp_folder, f"scene_{idx}.mp3")
+        generate_pro_banner(sc.get("image_prompt", "Islamic finance studio"), img_path, sc.get("screen_text", ""), sc.get("sub_text", ""), "youtube_hd", logo_folder)
+        asyncio.run(_tts_async(sc.get("narration", "স্বাগতম।"), voice, aud_path))
+
+        audio_clip = AudioFileClip(aud_path)
+        dur = max(audio_clip.duration + 0.5, 4.0)
+        img_clip = ImageClip(img_path).set_duration(dur).resize(lambda t: 1 + 0.04 * (t / dur)).set_position(("center", "center"))
+        framed = CompositeVideoClip([img_clip], size=(1280, 720)).set_audio(audio_clip)
+        if idx > 0:
+            framed = framed.crossfadein(0.7)
+        clips.append(framed)
+
+    final_video = concatenate_videoclips(clips, method="compose", padding=-0.7)
+    final_video.write_videofile(out_mp4, fps=24, codec="libx264", audio_codec="aac", verbose=False, logger=None)
+    final_video.close()
+    return out_mp4
+
+def save_all_document_formats(text: str, base_path: str, title: str):
+    docx_p, pdf_p, xlsx_p = f"{base_path}.docx", f"{base_path}.pdf", f"{base_path}.xlsx"
+    doc = Document()
+    doc.add_heading(title, level=1)
+    for line in text.split("\n"):
+        doc.add_paragraph(line)
+    doc.save(docx_p)
+
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_font("Arial", size=11)
+    for line in text.encode("latin-1", "replace").decode("latin-1").split("\n"):
+        pdf.multi_cell(0, 7, txt=line)
+    pdf.output(pdf_p)
+
+    rows = [{"Serial": i + 1, "Deliverable": l.strip()} for i, l in enumerate(text.split("\n")) if l.strip()]
+    pd.DataFrame(rows).to_excel(xlsx_p, index=False)
+    return docx_p, pdf_p, xlsx_p
+
+def run_background_worker(job_id: str, company_name: str, company_ctx: str, folder_name: str, order_text: str, v_lang: str, v_code: str, api_key: str):
+    os.environ["GEMINI_API_KEY"] = api_key
+    a_dir = f"{BASE_DATA_DIR}/{folder_name}/assets"
+    o_dir = f"{BASE_DATA_DIR}/{folder_name}/outputs"
+    t_dir = f"{BASE_DATA_DIR}/{folder_name}/temp_media"
+
+    job = {
+        "id": job_id,
+        "company": company_name,
+        "order": order_text,
+        "status": "⏳ ক্লাউড ব্যাকএন্ডে কাজ চলছে...",
+        "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "result": "",
+        "files": {}
+    }
+    save_job(job)
+
+    try:
+        fast_llm = LLM(model="gemini/gemini-3.8-flash", temperature=0.5, max_retries=5)
+
+        @tool("Read Vault Files")
+        def read_vault(q: str) -> str:
+            """Reads uploaded files from assets folder."""
+            files = glob.glob(f"{a_dir}/*")
+            if not files:
+                return "No local files."
+            out = []
+            for fp in files:
+                fn = os.path.basename(fp)
+                if fn.lower().endswith(".pdf"):
+                    r = PdfReader(fp)
+                    out.append(f"PDF {fn}:\n" + "\n".join([p.extract_text() or "" for p in r.pages[:10]])[:8000])
+                elif fn.lower().endswith(".docx"):
+                    d = Document(fp)
+                    out.append(f"DOCX {fn}:\n" + "\n".join([p.text for p in d.paragraphs])[:8000])
+            return "\n\n".join(out)
+
+        @tool("Web Search")
+        def web_search(q: str) -> str:
+            """Searches live web."""
+            try:
+                res = DDGS().text(q, max_results=4)
+                return "\n".join([f"{r.get('title')}: {r.get('body')}" for r in res]) if res else "No results."
+            except Exception:
+                return "Search skipped."
+
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        is_video = any(k in order_text.lower() for k in ["video", "ভিডিও", "motion", "মোশন", "youtube"])
+        is_image = (not is_video) and any(k in order_text.lower() for k in ["image", "banner", "ইমেজ", "ব্যানার", "ছবি"])
+
+        if is_video:
+            vid_agent = Agent(role="Video Director Shakil", goal="Output strict JSON for motion video.", backstory=company_ctx, llm=fast_llm, max_iter=3)
+            t_vid = Task(
+                description=f"Order: {order_text}. Output ONLY valid JSON: {{\"yt_title\":\"...\",\"yt_description\":\"...\",\"scenes\":[{{\"narration\":\"({'Bengali' if 'Bengali' in v_lang else 'English'})\",\"image_prompt\":\"English prompt\",\"screen_text\":\"Title\",\"sub_text\":\"Sub\"}}]}} (6-8 scenes).",
+                expected_output="Valid JSON", agent=vid_agent
+            )
+            raw = re.sub(r"^```json|^```|```$", "", str(Crew(agents=[vid_agent], tasks=[t_vid]).kickoff()).strip(), flags=re.MULTILINE).strip()
+            parsed = json.loads(raw)
+            v_out = f"{o_dir}/Motion_Video_{ts}.mp4"
+            build_motion_video(parsed.get("scenes", []), v_code, v_out, t_dir, a_dir)
+            job["result"] = f"✅ **মোশন ভিডিও সম্পন্ন!**\n**Title:** {parsed.get('yt_title', company_name)}\n{parsed.get('yt_description', '')}"
+            job["files"] = {"video": v_out}
+
+        elif is_image:
+            designer = Agent(role="Designer Shakil", goal="Output JSON list of banners.", backstory=company_ctx, llm=fast_llm, max_iter=2)
+            t_img = Task(
+                description=f"Order: {order_text}. Output ONLY valid JSON list (2-3 items): [{{\"image_prompt\":\"...\",\"headline\":\"...\",\"subtext\":\"...\",\"banner_type\":\"facebook_square\"}}]",
+                expected_output="Valid JSON", agent=designer
+            )
+            raw = re.sub(r"^```json|^```|```$", "", str(Crew(agents=[designer], tasks=[t_img]).kickoff()).strip(), flags=re.MULTILINE).strip()
+            items = json.loads(raw)
+            imgs = []
+            for i, it in enumerate(items):
+                p = f"{o_dir}/Banner_{ts}_{i+1}.png"
+                generate_pro_banner(it.get("image_prompt", order_text), p, it.get("headline", ""), it.get("subtext", ""), it.get("banner_type", "facebook_square"), a_dir)
+                imgs.append(p)
+            job["result"] = f"✅ **{len(imgs)}টি ব্যানার তৈরি সম্পন্ন!**"
+            job["files"] = {"images": imgs}
+
+        else:
+            strategist = Agent(role="CEO Arif & Research Head Dr. Hasan", goal="Produce exhaustive final project.", backstory=company_ctx, tools=[read_vault, web_search], llm=fast_llm, max_iter=4)
+            polisher = Agent(role="Marketing Head Nadia & Auditor Mahmud", goal="Polish Bengali FB & English LinkedIn drafts.", backstory="QA & Marketing.", llm=fast_llm, max_iter=2)
+            t1 = Task(description=f"Order: '{order_text}'. Produce thorough deliverable.", expected_output="Detailed draft.", agent=strategist)
+            t2 = Task(description="Refine and format final deliverable.", expected_output="Final output.", agent=polisher)
+            res = str(Crew(agents=[strategist, polisher], tasks=[t1, t2], process=Process.sequential).kickoff())
+            base_out = f"{o_dir}/{folder_name}_{ts}"
+            d_p, p_p, x_p = save_all_document_formats(res, base_out, f"{company_name} — Final Deliverable")
+            job["result"] = res
+            job["files"] = {"docx": d_p, "pdf": p_p, "xlsx": x_p}
+
+        job["status"] = "✅ সম্পন্ন (Completed)"
+    except Exception as e:
+        job["status"] = f"❌ এরর: {e}"
+    save_job(job)
+
+st.header(f"👑 {selected_name} — 24/7 Cloud MD Command Center")
+st.caption("অর্ডার দিয়ে ল্যাপটপ শাটডাউন ও নেট অফ করে চলে গেলেও ক্লাউড ব্যাকএন্ডে আপনার এজেন্টরা কাজ শেষ করে রাখবে।")
+
+st.subheader("🎙️ স্মার্ট ভয়েস কমান্ড (বলুন ➔ লেখা যাচাই করুন ➔ অর্ডার দিন)")
+audio_val = st.audio_input("মাইক্রোফোনে স্পষ্টভাবে বলুন (বাংলা বা ইংরেজি)")
+if audio_val is not None:
+    audio_bytes = audio_val.read()
+    if st.session_state.get("last_audio") != audio_bytes:
+        with st.spinner("কনটেক্সট-অ্যাওয়ার এআই দিয়ে ডিকোড হচ্ছে..."):
+            try:
+                decoded = accurate_voice_decode(audio_bytes)
+                st.session_state["last_audio"] = audio_bytes
+                st.session_state["voice_text_box"] = decoded
+            except Exception as e:
+                st.warning(str(e))
+
+order_input = st.text_area(
+    "আপনার অর্ডার (ভয়েস থেকে এখানে আসবে—প্রয়োজনে এডিট করে বা সরাসরি লিখে বাটন চাপুন):",
+    value=st.session_state.get("voice_text_box", ""),
+    height=90,
+    placeholder="যেমন: 'AAOIFI CPSS মক টেস্ট নিয়ে ৩০ দিনের ফেসবুক ও লিংকডইন ড্রাফট বানাও'..."
+)
+
+if st.button("🚀 ২৪/৭ ক্লাউড এজেন্টদের অর্ডার দিন (পিসি বন্ধ করলেও চলবে)", type="primary"):
+    if not API_KEY:
+        st.error("দয়া করে সাইডবারে অথবা Streamlit Secrets-এ GEMINI_API_KEY দিন!")
+    elif order_input.strip():
+        jid = f"JOB_{datetime.now().strftime('%H%M%S')}"
+        t = threading.Thread(
+            target=run_background_worker,
+            args=(jid, selected_name, selected_project["context"], selected_project["folder"], order_input.strip(), voice_lang, voice_code, API_KEY),
+            daemon=False
+        )
+        t.start()
+        st.success(f"✅ অর্ডার ক্লাউড ব্যাকএন্ডে জমা হয়েছে (ID: {jid})! আপনি এখন ল্যাপটপ শাটডাউন ও নেট অফ করে চলে যেতে পারেন—পরে ঢুকে নিচে ডাউনলোড করতে পারবেন।")
+        st.session_state["voice_text_box"] = ""
+
+st.divider()
+
+col_h1, col_h2 = st.columns([4, 1])
+col_h1.subheader("📋 ক্লাউড এজেন্টদের কাজের স্ট্যাটাস ও ডেলিভারি")
+if col_h2.button("🔄 স্ট্যাটাস রিফ্রেশ"):
+    st.rerun()
+
+jobs = load_jobs()
+if not jobs:
+    st.info("এখনো কোনো অর্ডার দেওয়া হয়নি। ওপরের বক্স থেকে অর্ডার দিন!")
+else:
+    for j in jobs:
+        with st.expander(f"{j['status']} | {j['company']} — {j['order'][:60]}... ({j['started_at']})", expanded=("চলছে" in j["status"] or j == jobs[0])):
+            if j.get("result"):
+                st.markdown(j["result"])
+            files = j.get("files", {})
+            cols = st.columns(4)
+            if files.get("docx") and os.path.exists(files["docx"]):
+                with open(files["docx"], "rb") as f:
+                    cols[0].download_button("📄 Word (.docx)", f, file_name=os.path.basename(files["docx"]), key=f"d_{j['id']}")
+            if files.get("pdf") and os.path.exists(files["pdf"]):
+                with open(files["pdf"], "rb") as f:
+                    cols[1].download_button("📕 PDF (.pdf)", f, file_name=os.path.basename(files["pdf"]), key=f"p_{j['id']}")
+            if files.get("xlsx") and os.path.exists(files["xlsx"]):
+                with open(files["xlsx"], "rb") as f:
+                    cols[2].download_button("📊 Excel (.xlsx)", f, file_name=os.path.basename(files["xlsx"]), key=f"x_{j['id']}")
+            if files.get("video") and os.path.exists(files["video"]):
+                st.video(files["video"])
+                with open(files["video"], "rb") as f:
+                    st.download_button("🎬 Download Video (.mp4)", f, file_name=os.path.basename(files["video"]), key=f"v_{j['id']}")
+            if files.get("images"):
+                icols = st.columns(min(len(files["images"]), 3))
+                for idx_i, ip in enumerate(files["images"]):
+                    if os.path.exists(ip):
+                        icols[idx_i % 3].image(ip, use_container_width=True)
