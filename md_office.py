@@ -3,6 +3,7 @@ import re
 import glob
 import json
 import time
+import base64
 import asyncio
 import threading
 import urllib.parse
@@ -31,7 +32,9 @@ if API_KEY:
     os.environ["GEMINI_API_KEY"] = API_KEY
 
 BASE_DATA_DIR = "/tmp/brainery_office" if os.path.exists("/tmp") and os.name != "nt" else "projects"
+VOICE_CLONE_DIR = f"{BASE_DATA_DIR}/voice_clone_vault"
 os.makedirs(BASE_DATA_DIR, exist_ok=True)
+os.makedirs(VOICE_CLONE_DIR, exist_ok=True)
 
 PROJECTS = {
     "Brainery E-Learning BD": {
@@ -94,7 +97,7 @@ if not os.path.exists(BENGALI_FONT_PATH):
 with st.sidebar:
     st.title("👑 MD Executive Office")
     st.caption("Managing Director: Md Maruf Hasan, CSAA")
-    st.success("☁️ 24/7 Cloud & Live Voice Ready")
+    st.success("☁️ 24/7 Cloud & Voice Clone Ready")
 
     selected_name = st.selectbox("প্রতিষ্ঠান (Project) নির্বাচন করুন:", list(PROJECTS.keys()))
     selected_project = PROJECTS[selected_name]
@@ -102,6 +105,33 @@ with st.sidebar:
     assets_dir = f"{project_dir}/assets"
     outputs_dir = f"{project_dir}/outputs"
     temp_dir = f"{project_dir}/temp_media"
+
+    st.divider()
+    st.subheader("🎙️ My Voice Clone (নিজের কণ্ঠ)")
+    fish_api_key = st.text_input("Fish Audio API Key (ফ্রি):", value=os.environ.get("FISH_API_KEY", ""), type="password")
+    ref_audio_file = st.file_uploader("আপনার কণ্ঠের স্যাম্পল দিন (১০–৩০ সেকেন্ড MP3/WAV):", type=["mp3", "wav", "m4a"])
+    ref_transcript = st.text_input("ওই অডিওতে যা বলেছেন তা লিখুন (টোন নিখুঁত করতে):", placeholder="যেমন: আসসালামু আলাইকুম, আমি মারুফ হাসান বলছি...")
+
+    saved_voice_path = os.path.join(VOICE_CLONE_DIR, "md_master_voice.wav")
+    saved_ref_txt_path = os.path.join(VOICE_CLONE_DIR, "md_master_voice.txt")
+
+    if ref_audio_file is not None:
+        with open(saved_voice_path, "wb") as f:
+            f.write(ref_audio_file.getbuffer())
+        with open(saved_ref_txt_path, "w", encoding="utf-8") as f:
+            f.write(ref_transcript.strip() or "আসসালামু আলাইকুম, ব্রেনারি ই-লার্নিং বিডিতে স্বাগতম।")
+        st.success("✅ আপনার কণ্ঠ ভল্টে সেভ হয়েছে! সব ভিডিও এখন আপনার টোনে তৈরি হবে।")
+    elif os.path.exists(saved_voice_path):
+        st.info("🟢 আপনার কণ্ঠ ভল্টে সেভ করা আছে।")
+
+    use_my_voice = st.checkbox("ভিডিওতে আমার ক্লোন করা কণ্ঠ ব্যবহার করো", value=True)
+    voice_lang = st.radio("ব্যাকআপ কণ্ঠ ও ভাষা:", ["Bengali Male (Pradeep)", "English Male (Andrew)", "Arabic Male (Hamed)"])
+    if "Bengali" in voice_lang:
+        voice_code = "bn-BD-PradeepNeural"
+    elif "Arabic" in voice_lang:
+        voice_code = "ar-SA-HamedNeural"
+    else:
+        voice_code = "en-US-AndrewNeural"
 
     st.divider()
     st.subheader("📎 ফাইল ভল্ট (বই / লোগো / প্রচ্ছদ)")
@@ -115,15 +145,6 @@ with st.sidebar:
     existing_files = [os.path.basename(f) for f in glob.glob(f"{assets_dir}/*")]
     if existing_files:
         st.caption("ভল্টে থাকা ফাইল: " + ", ".join(existing_files))
-
-    st.divider()
-    voice_lang = st.radio("মোশন ভিডিও কণ্ঠ:", ["Bengali Male (Pradeep)", "English Male (Andrew)", "Arabic Male (Hamed)"])
-    if "Bengali" in voice_lang:
-        voice_code = "bn-BD-PradeepNeural"
-    elif "Arabic" in voice_lang:
-        voice_code = "ar-SA-HamedNeural"
-    else:
-        voice_code = "en-US-AndrewNeural"
 
 def get_smart_font(text: str, size: int = 38):
     if re.search(r"[\u0980-\u09FF]", text) and os.path.exists(BENGALI_FONT_PATH):
@@ -172,13 +193,46 @@ def generate_pro_banner(prompt: str, save_path: str, headline: str = "", subtext
 async def _tts_async(text: str, voice: str, out_mp3: str):
     await edge_tts.Communicate(text, voice).save(out_mp3)
 
-def build_motion_video(scenes: list, voice: str, out_mp4: str, temp_folder: str, logo_folder: str):
+def synthesize_cloned_or_backup_voice(text: str, out_audio_path: str, backup_voice: str, use_clone: bool, f_key: str):
+    if use_clone and f_key and os.path.exists(saved_voice_path):
+        try:
+            with open(saved_voice_path, "rb") as af:
+                ref_b64 = base64.b64encode(af.read()).decode("utf-8")
+            ref_txt = "আসসালামু আলাইকুম।"
+            if os.path.exists(saved_ref_txt_path):
+                with open(saved_ref_txt_path, "r", encoding="utf-8") as tf:
+                    ref_txt = tf.read().strip()
+
+            payload = {
+                "text": text,
+                "format": "mp3",
+                "references": [{"audio": ref_b64, "text": ref_txt}]
+            }
+            headers = {
+                "Authorization": f"Bearer {f_key.strip()}",
+                "Content-Type": "application/json"
+            }
+            r = requests.post("https://api.fish.audio/v1/tts", json=payload, headers=headers, timeout=45)
+            if r.status_code == 200 and len(r.content) > 1000:
+                with open(out_audio_path, "wb") as out_f:
+                    out_f.write(r.content)
+                return True
+        except Exception:
+            pass
+    # ফলব্যাক: ক্রেডিট শেষ বা কী না থাকলে স্ট্যান্ডার্ড ভয়েসে বানাবে
+    asyncio.run(_tts_async(text, backup_voice, out_audio_path))
+    return False
+
+def build_motion_video(scenes: list, voice: str, out_mp4: str, temp_folder: str, logo_folder: str, use_clone: bool, f_key: str):
     clips = []
+    used_clone = False
     for idx, sc in enumerate(scenes):
         img_path = os.path.join(temp_folder, f"scene_{idx}.png")
         aud_path = os.path.join(temp_folder, f"scene_{idx}.mp3")
         generate_pro_banner(sc.get("image_prompt", "Islamic finance studio"), img_path, sc.get("screen_text", ""), sc.get("sub_text", ""), "youtube_hd", logo_folder)
-        asyncio.run(_tts_async(sc.get("narration", "স্বাগতম।"), voice, aud_path))
+        cloned = synthesize_cloned_or_backup_voice(sc.get("narration", "স্বাগতম।"), aud_path, voice, use_clone, f_key)
+        if cloned:
+            used_clone = True
 
         audio_clip = AudioFileClip(aud_path)
         dur = max(audio_clip.duration + 0.5, 4.0)
@@ -191,7 +245,7 @@ def build_motion_video(scenes: list, voice: str, out_mp4: str, temp_folder: str,
     final_video = concatenate_videoclips(clips, method="compose", padding=-0.7)
     final_video.write_videofile(out_mp4, fps=24, codec="libx264", audio_codec="aac", verbose=False, logger=None)
     final_video.close()
-    return out_mp4
+    return out_mp4, used_clone
 
 def save_all_document_formats(text: str, base_path: str, title: str):
     docx_p, pdf_p, xlsx_p = f"{base_path}.docx", f"{base_path}.pdf", f"{base_path}.xlsx"
@@ -212,7 +266,7 @@ def save_all_document_formats(text: str, base_path: str, title: str):
     pd.DataFrame(rows).to_excel(xlsx_p, index=False)
     return docx_p, pdf_p, xlsx_p
 
-def run_background_worker(job_id: str, company_name: str, company_ctx: str, folder_name: str, order_text: str, v_lang: str, v_code: str, api_key: str):
+def run_background_worker(job_id: str, company_name: str, company_ctx: str, folder_name: str, order_text: str, v_lang: str, v_code: str, api_key: str, use_clone: bool, f_key: str):
     os.environ["GEMINI_API_KEY"] = api_key
     a_dir = f"{BASE_DATA_DIR}/{folder_name}/assets"
     o_dir = f"{BASE_DATA_DIR}/{folder_name}/outputs"
@@ -272,8 +326,9 @@ def run_background_worker(job_id: str, company_name: str, company_ctx: str, fold
             raw = re.sub(r"^```json|^```|```$", "", str(Crew(agents=[vid_agent], tasks=[t_vid]).kickoff()).strip(), flags=re.MULTILINE).strip()
             parsed = json.loads(raw)
             v_out = f"{o_dir}/Motion_Video_{ts}.mp4"
-            build_motion_video(parsed.get("scenes", []), v_code, v_out, t_dir, a_dir)
-            job["result"] = f"✅ **মোশন ভিডিও সম্পন্ন!**\n**Title:** {parsed.get('yt_title', company_name)}\n{parsed.get('yt_description', '')}"
+            _, was_cloned = build_motion_video(parsed.get("scenes", []), v_code, v_out, t_dir, a_dir, use_clone, f_key)
+            voice_note = "🎙️ আপনার নিজের ক্লোন করা কণ্ঠে তৈরি" if was_cloned else "🔊 স্ট্যান্ডার্ড ব্যাকআপ কণ্ঠে তৈরি"
+            job["result"] = f"✅ **মোশন ভিডিও সম্পন্ন!** ({voice_note})\n**Title:** {parsed.get('yt_title', company_name)}\n{parsed.get('yt_description', '')}"
             job["files"] = {"video": v_out}
 
         elif is_image:
@@ -308,9 +363,6 @@ def run_background_worker(job_id: str, company_name: str, company_ctx: str, fold
         job["status"] = f"❌ এরর: {e}"
     save_job(job)
 
-# ==========================================
-# মূল ড্যাশবোর্ড UI (রিয়েল-টাইম লাইভ ভয়েস ট্যাবসহ)
-# ==========================================
 st.header(f"👑 {selected_name} — 24/7 Cloud MD Command Center")
 st.caption("অর্ডার দিয়ে ল্যাপটপ শাটডাউন ও নেট অফ করে চলে গেলেও ক্লাউড ব্যাকএন্ডে আপনার এজেন্টরা কাজ শেষ করে রাখবে।")
 
@@ -418,7 +470,7 @@ components.html(live_voice_html, height=235)
 order_input = st.text_area(
     "আপনার অর্ডার (ওপরের লাইভ বক্স থেকে কপি করে এখানে পেস্ট করুন অথবা সরাসরি লিখুন):",
     height=95,
-    placeholder="যেমন: 'AAOIFI CPSS মক টেস্ট নিয়ে ৩০ দিনের ফেসবুক ও লিংকডইন ড্রাফট বানাও'..."
+    placeholder="যেমন: 'AAOIFI CPSS মক টেস্ট নিয়ে একটি ২ মিনিটের মোশন ভিডিও বানাও'..."
 )
 
 if st.button("🚀 ২৪/৭ ক্লাউড এজেন্টদের অর্ডার দিন (পিসি বন্ধ করলেও চলবে)", type="primary"):
@@ -428,7 +480,7 @@ if st.button("🚀 ২৪/৭ ক্লাউড এজেন্টদের অ
         jid = f"JOB_{datetime.now().strftime('%H%M%S')}"
         t = threading.Thread(
             target=run_background_worker,
-            args=(jid, selected_name, selected_project["context"], selected_project["folder"], order_input.strip(), voice_lang, voice_code, API_KEY),
+            args=(jid, selected_name, selected_project["context"], selected_project["folder"], order_input.strip(), voice_lang, voice_code, API_KEY, use_my_voice, fish_api_key),
             daemon=False
         )
         t.start()
