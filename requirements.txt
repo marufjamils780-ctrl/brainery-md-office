@@ -1,0 +1,14 @@
+streamlit
+crewai
+google-genai
+python-docx
+pypdf
+pillow
+requests
+edge-tts
+moviepy==1.0.3
+imageio-ffmpeg
+fpdf
+pandas
+openpyxl
+duckduckgo-search
