@@ -19,7 +19,7 @@ from duckduckgo_search import DDGS
 
 st.set_page_config(page_title="Brainery Agentic AI Studio", page_icon="🧠", layout="wide")
 
-st.markdown("""
+CUSTOM_CSS = '''
 <style>
     .block-container { padding-top: 1.5rem; padding-bottom: 6rem; max-width: 960px; }
     .stChatMessage { border-radius: 16px; padding: 14px 18px; margin-bottom: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
@@ -35,7 +35,8 @@ st.markdown("""
         border: 1px solid #334155 !important;
     }
 </style>
-""", unsafe_allow_html=True)
+'''
+st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
 BASE_DATA_DIR = "/tmp/brainery_office" if os.path.exists("/tmp") and os.name != "nt" else "projects"
 VOICE_CLONE_DIR = f"{BASE_DATA_DIR}/voice_clone_vault"
@@ -256,10 +257,8 @@ def save_deliverable_files(content_text: str, base_path: str, title: str):
     pd.DataFrame(rows).to_excel(xlsx_p, index=False)
     return docx_p, xlsx_p
 
-# হেডার
 st.markdown(f"### 🧠 {selected_name} — Agentic AI Command Studio")
 
-# পূর্বের চ্যাট মেসেজ দেখানো
 for idx, msg in enumerate(st.session_state.messages):
     with st.chat_message(msg["role"], avatar="🧠" if msg["role"] == "assistant" else "🧑‍💼"):
         if msg.get("thinking"):
@@ -302,34 +301,202 @@ for idx, msg in enumerate(st.session_state.messages):
                 with open(msg["docs"]["xlsx"], "rb") as f:
                     dcols[1].download_button("📊 Excel (.xlsx)", f, file_name=os.path.basename(msg["docs"]["xlsx"]), key=f"x_{idx}")
 
-# লাইভ ভয়েস ও পেস্ট টুলবার
-with st.expander("🎙️ লাইভ ভয়েস টাইপিং (বাংলা / English / العربية / اردو) ও পেস্ট টুল", expanded=False):
-    live_voice_html = """
-    <div style="background:#0f172a; padding:12px; border-radius:10px; color:white; font-family:sans-serif;">
-      <div style="display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
-        <button onclick="setLang('bn-BD', this)" class="lbtn" style="padding:5px 12px; border-radius:6px; border:1px solid #10b981; background:#10b981; color:#000; font-weight:bold; cursor:pointer;">🇧🇩 বাংলা</button>
-        <button onclick="setLang('en-US', this)" class="lbtn" style="padding:5px 12px; border-radius:6px; border:1px solid #475569; background:#1e293b; color:#fff; cursor:pointer;">🇺🇸 English</button>
-        <button onclick="setLang('ar-SA', this)" class="lbtn" style="padding:5px 12px; border-radius:6px; border:1px solid #475569; background:#1e293b; color:#fff; cursor:pointer;">🇸🇦 العربية</button>
-        <button onclick="setLang('ur-PK', this)" class="lbtn" style="padding:5px 12px; border-radius:6px; border:1px solid #475569; background:#1e293b; color:#fff; cursor:pointer;">🇵🇰 اردو</button>
-        <button onclick="startDictation()" style="padding:5px 14px; border-radius:6px; border:none; background:#2563eb; color:white; font-weight:bold; cursor:pointer; margin-left:auto;">🎙️ বলুন</button>
-        <button onclick="stopDictation()" style="padding:5px 12px; border-radius:6px; border:none; background:#dc2626; color:white; font-weight:bold; cursor:pointer;">⏹️ থামুন</button>
-        <button onclick="copyText()" style="padding:5px 12px; border-radius:6px; border:none; background:#f59e0b; color:#000; font-weight:bold; cursor:pointer;">📋 কপি</button>
-      </div>
-      <textarea id="liveBox" rows="2" placeholder="কথা বলুন, সাথে সাথে এখানে লেখা উঠবে... এরপর 'কপি' চেপে নিচের চ্যাট বক্সে পেস্ট করুন।" style="width:100%; padding:8px; border-radius:6px; border:1px solid #475569; background:#1e293b; color:#fff; font-size:15px; box-sizing:border-box;"></textarea>
-      <div id="st" style="font-size:12px; color:#38bdf8; margin-top:4px;">প্রস্তুত</div>
-    </div>
-    <script>
-    let curLang = 'bn-BD', rec = null, finalTxt = '';
-    function setLang(l, b) {
-      curLang = l;
-      document.querySelectorAll('.lbtn').forEach(x => { x.style.background='#1e293b'; x.style.color='#fff'; x.style.borderColor='#475569'; });
-      b.style.background='#10b981'; b.style.color='#000'; b.style.borderColor='#10b981';
-      document.getElementById('liveBox').dir = (l.startsWith('ar')||l.startsWith('ur')) ? 'rtl' : 'ltr';
+LIVE_VOICE_WIDGET = '''
+<div style="background:#0f172a; padding:12px; border-radius:10px; color:white; font-family:sans-serif;">
+  <div style="display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
+    <button onclick="setLang('bn-BD', this)" class="lbtn" style="padding:5px 12px; border-radius:6px; border:1px solid #10b981; background:#10b981; color:#000; font-weight:bold; cursor:pointer;">🇧🇩 বাংলা</button>
+    <button onclick="setLang('en-US', this)" class="lbtn" style="padding:5px 12px; border-radius:6px; border:1px solid #475569; background:#1e293b; color:#fff; cursor:pointer;">🇺🇸 English</button>
+    <button onclick="setLang('ar-SA', this)" class="lbtn" style="padding:5px 12px; border-radius:6px; border:1px solid #475569; background:#1e293b; color:#fff; cursor:pointer;">🇸🇦 العربية</button>
+    <button onclick="setLang('ur-PK', this)" class="lbtn" style="padding:5px 12px; border-radius:6px; border:1px solid #475569; background:#1e293b; color:#fff; cursor:pointer;">🇵🇰 اردو</button>
+    <button onclick="startDictation()" style="padding:5px 14px; border-radius:6px; border:none; background:#2563eb; color:white; font-weight:bold; cursor:pointer; margin-left:auto;">🎙️ বলুন</button>
+    <button onclick="stopDictation()" style="padding:5px 12px; border-radius:6px; border:none; background:#dc2626; color:white; font-weight:bold; cursor:pointer;">⏹️ থামুন</button>
+    <button onclick="copyText()" style="padding:5px 12px; border-radius:6px; border:none; background:#f59e0b; color:#000; font-weight:bold; cursor:pointer;">📋 কপি</button>
+  </div>
+  <textarea id="liveBox" rows="2" placeholder="কথা বলুন, সাথে সাথে এখানে লেখা উঠবে... এরপর কপি চেপে নিচের চ্যাট বক্সে পেস্ট করুন।" style="width:100%; padding:8px; border-radius:6px; border:1px solid #475569; background:#1e293b; color:#fff; font-size:15px; box-sizing:border-box;"></textarea>
+  <div id="st" style="font-size:12px; color:#38bdf8; margin-top:4px;">প্রস্তুত</div>
+</div>
+<script>
+let curLang = 'bn-BD', rec = null, finalTxt = '';
+function setLang(l, b) {
+  curLang = l;
+  document.querySelectorAll('.lbtn').forEach(x => { x.style.background='#1e293b'; x.style.color='#fff'; x.style.borderColor='#475569'; });
+  b.style.background='#10b981'; b.style.color='#000'; b.style.borderColor='#10b981';
+  document.getElementById('liveBox').dir = (l.startsWith('ar')||l.startsWith('ur')) ? 'rtl' : 'ltr';
+}
+function startDictation() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { document.getElementById('st').innerText = 'Chrome/Edge ব্যবহার করুন'; return; }
+  finalTxt = document.getElementById('liveBox').value;
+  rec = new SR(); rec.lang = curLang; rec.continuous = true; rec.interimResults = true;
+  rec.onstart = () => document.getElementById('st').innerText = '🔴 শুনছি... কথা বলুন';
+  rec.onresult = (e) => {
+    let interim = '';
+    for (let i = e.resultIndex; i < e.results.length; ++i) {
+      if (e.results[i].isFinal) finalTxt += e.results[i][0].transcript + ' ';
+      else interim += e.results[i][0].transcript;
     }
-    function startDictation() {
-      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { document.getElementById('st').innerText = 'Chrome/Edge ব্যবহার করুন'; return; }
-      finalTxt = document.getElementById('liveBox').value;
-      rec = new SR(); rec.lang = curLang; rec.continuous = true; rec.interimResults = true;
-      rec.onstart = () => document.getElementById('st').innerText = '🔴 শুনছি... কথা বলুন';
-      rec.onresult = (
+    document.getElementById('liveBox').value = finalTxt + interim;
+  };
+  rec.start();
+}
+function stopDictation() { if (rec) { rec.stop(); rec = null; document.getElementById('st').innerText = '✅ থামানো হয়েছে'; } }
+function copyText() {
+  const box = document.getElementById('liveBox'); box.select(); navigator.clipboard.writeText(box.value);
+  document.getElementById('st').innerText = '✅ কপি হয়েছে! নিচের চ্যাট বক্সে Paste (Ctrl+V) করুন।';
+}
+</script>
+'''
+
+with st.expander("🎙️ লাইভ ভয়েস টাইপিং (বাংলা / English / العربية / اردو) ও পেস্ট টুল", expanded=False):
+    components.html(LIVE_VOICE_WIDGET, height=145)
+
+col_plus, col_chat = st.columns([1, 13])
+
+with col_plus:
+    with st.popover("➕", help="ফাইল, ছবি বা ভয়েস স্যাম্পল আপলোড করুন"):
+        st.markdown("**📎 ফাইল বা ছবি যুক্ত করুন**")
+        up_docs = st.file_uploader("PDF, DOCX, TXT, PNG, JPG", type=["pdf", "docx", "txt", "png", "jpg", "jpeg"], accept_multiple_files=True, key="pop_files")
+        if up_docs:
+            for uf in up_docs:
+                with open(os.path.join(assets_dir, uf.name), "wb") as f:
+                    f.write(uf.getbuffer())
+            st.success(f"{len(up_docs)}টি ফাইল যুক্ত হয়েছে!")
+
+        st.divider()
+        st.markdown("**🎙️ নিজের কণ্ঠ আপলোড (Voice Clone)**")
+        up_voice = st.file_uploader("আপনার কণ্ঠ (MP3/WAV)", type=["mp3", "wav", "m4a"], key="pop_voice")
+        ref_txt_in = st.text_input("অডিওর লেখা:", key="pop_vtxt")
+        if up_voice:
+            with open(os.path.join(VOICE_CLONE_DIR, "md_master_voice.wav"), "wb") as f:
+                f.write(up_voice.getbuffer())
+            with open(os.path.join(VOICE_CLONE_DIR, "md_master_voice.txt"), "w", encoding="utf-8") as f:
+                f.write(ref_txt_in.strip() or "আসসালামু আলাইকুম।")
+            st.success("✅ কণ্ঠ সেভ হয়েছে!")
+
+with col_chat:
+    user_input = st.chat_input("Gemini বা Claude-কে যেভাবে কমান্ড দেন, সেভাবেই বলুন...")
+
+if user_input:
+    st.session_state.messages.append({"role": "user", "content": user_input})
+    with st.chat_message("user", avatar="🧑‍💼"):
+        st.markdown(user_input)
+
+    with st.chat_message("assistant", avatar="🧠"):
+        status_box = st.status("🧠 এজেন্ট চিন্তা ও বিশ্লেষণ করছে...", expanded=True)
+        vault_text = read_vault_context(assets_dir)
+
+        research_notes = ""
+        if enable_web_research and any(w in user_input.lower() for w in ["research", "রিসার্চ", "তথ্য", "খুঁজে", "latest", "market", "competitor", "aaoifi", "islamic"]):
+            status_box.write("🌐 ইন্টারনেট থেকে প্রাসঙ্গিক তথ্য রিসার্চ করা হচ্ছে...")
+            research_notes = live_web_search(user_input)
+
+        status_box.write("🤔 নির্দেশনা বিশ্লেষণ ও তথ্য যাচাই করা হচ্ছে...")
+
+        system_prompt = (
+            f"You are an autonomous Agentic AI Executive Collaborator for Md Maruf Hasan (CSAA), Managing Director of {selected_name}. "
+            f"You must THINK, RESEARCH, ANALYZE, and ACT like a senior chief of staff (like Claude or Gemini). "
+            f"CRITICAL RULES: "
+            f"1. NEVER invent registration links, URLs, dates, Zoom links, speaker names, or fees if not provided. "
+            f"2. If Ask Before Acting is {ask_before_acting} and the user requests a post/campaign/banner/video missing a registration link, date, or fee not yet mentioned in history: set action to ASK_CLARIFICATION and ask politely in Bengali for those exact missing details. "
+            f"3. If details are provided OR user says to leave registration link blank OR it is a general research/writing task: set action to DELIVER_CAMPAIGN (for social posts/banners), DELIVER_VIDEO (for video), or DELIVER_ANALYSIS (for research/Q&A). "
+            f"Uploaded Files: {vault_text[:3000] if vault_text else 'None'}. "
+            f"Web Research: {research_notes if research_notes else 'None'}. "
+            f"Output ONLY raw valid JSON with keys: thinking_process, action (ASK_CLARIFICATION|DELIVER_CAMPAIGN|DELIVER_VIDEO|DELIVER_ANALYSIS), reply_markdown, fb_draft, li_draft, create_banners (bool), banner_headline, banner_subtext, banner_visual_prompt, video_scenes (list of objects with narration, image_prompt, screen_text, sub_text)."
+        )
+
+        convo_payload = [{"role": "system", "content": system_prompt}]
+        for m in st.session_state.messages[-8:]:
+            convo_payload.append({"role": m["role"], "content": m["content"]})
+
+        raw_resp = call_agentic_brain(convo_payload)
+        match = re.search(r"\{.*\}", raw_resp, re.DOTALL)
+
+        try:
+            agent_out = json.loads(match.group(0) if match else raw_resp)
+        except Exception:
+            agent_out = {
+                "thinking_process": "সরাসরি উত্তর বিশ্লেষণ করা হয়েছে।",
+                "action": "DELIVER_ANALYSIS",
+                "reply_markdown": raw_resp if raw_resp else "দুঃখিত ভাইয়া, সার্ভার সাময়িক ব্যস্ত—আবার বলো।"
+            }
+
+        thinking_txt = agent_out.get("thinking_process", "")
+        action_type = agent_out.get("action", "DELIVER_ANALYSIS")
+        reply_md = agent_out.get("reply_markdown", "")
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+        msg_data = {
+            "role": "assistant",
+            "thinking": thinking_txt,
+            "content": reply_md
+        }
+
+        if action_type == "DELIVER_CAMPAIGN":
+            status_box.write("✍️ Facebook ও LinkedIn ড্রাফট এবং ব্যানার তৈরি হচ্ছে...")
+            fb_d = agent_out.get("fb_draft", "")
+            li_d = agent_out.get("li_draft", "")
+            msg_data["fb_draft"] = fb_d
+            msg_data["li_draft"] = li_d
+
+            if agent_out.get("create_banners", True):
+                fb_img = f"{outputs_dir}/FB_Banner_{ts}.png"
+                li_img = f"{outputs_dir}/LI_Banner_{ts}.png"
+                generate_pro_banner(agent_out.get("banner_visual_prompt", "Corporate Islamic finance seminar"), fb_img, agent_out.get("banner_headline", selected_name), agent_out.get("banner_subtext", ""), "facebook_square", assets_dir)
+                generate_pro_banner(agent_out.get("banner_visual_prompt", "Corporate Islamic finance seminar"), li_img, agent_out.get("banner_headline", selected_name), agent_out.get("banner_subtext", ""), "linkedin_wide", assets_dir)
+                msg_data["images"] = [fb_img, li_img]
+
+            base_out = f"{outputs_dir}/{folder_name}_{ts}"
+            d_p, x_p = save_deliverable_files(f"FACEBOOK DRAFT:\n{fb_d}\n\nLINKEDIN DRAFT:\n{li_d}", base_out, f"{selected_name} — Campaign")
+            msg_data["docs"] = {"docx": d_p, "xlsx": x_p}
+
+        elif action_type == "DELIVER_VIDEO" and agent_out.get("video_scenes"):
+            status_box.write("🎬 মোশন ভিডিও রেন্ডার হচ্ছে...")
+            v_out = f"{outputs_dir}/Motion_Video_{ts}.mp4"
+            build_motion_video(agent_out["video_scenes"], voice_code, v_out, temp_dir, assets_dir, use_my_voice, fish_api_key)
+            msg_data["video"] = v_out
+
+        elif action_type == "DELIVER_ANALYSIS" and len(reply_md) > 250:
+            base_out = f"{outputs_dir}/{folder_name}_Report_{ts}"
+            d_p, x_p = save_deliverable_files(reply_md, base_out, f"{selected_name} — Analysis Report")
+            msg_data["docs"] = {"docx": d_p, "xlsx": x_p}
+
+        status_box.update(label="✅ সম্পন্ন!", state="complete", expanded=False)
+
+        if thinking_txt:
+            with st.expander("💭 Agentic Thinking & Research Log (এজেন্টের চিন্তা ও বিশ্লেষণ)", expanded=False):
+                st.markdown(thinking_txt)
+        st.markdown(reply_md)
+
+        if msg_data.get("fb_draft") or msg_data.get("li_draft"):
+            c1, c2 = st.columns(2)
+            if msg_data.get("fb_draft"):
+                with c1:
+                    st.markdown("#### 📘 Facebook Draft")
+                    st.code(msg_data["fb_draft"], language="markdown")
+                    st.link_button("🌐 Facebook খুলুন", "https://www.facebook.com/", use_container_width=True)
+            if msg_data.get("li_draft"):
+                with c2:
+                    st.markdown("#### 💼 LinkedIn Draft")
+                    st.code(msg_data["li_draft"], language="markdown")
+                    st.link_button("🌐 LinkedIn খুলুন", "https://www.linkedin.com/feed/", use_container_width=True)
+
+        if msg_data.get("images"):
+            icols = st.columns(2)
+            for idx_i, ip in enumerate(msg_data["images"]):
+                icols[idx_i].image(ip, use_container_width=True)
+                with open(ip, "rb") as f:
+                    icols[idx_i].download_button("⬇️ ব্যানার ডাউনলোড", f, file_name=os.path.basename(ip), key=f"now_img_{ts}_{idx_i}")
+
+        if msg_data.get("video"):
+            st.video(msg_data["video"])
+            with open(msg_data["video"], "rb") as f:
+                st.download_button("🎬 ভিডিও ডাউনলোড (.mp4)", f, file_name=os.path.basename(msg_data["video"]), key=f"now_vid_{ts}")
+
+        if msg_data.get("docs"):
+            dcols = st.columns(2)
+            with open(msg_data["docs"]["docx"], "rb") as f:
+                dcols[0].download_button("📄 Word (.docx)", f, file_name=os.path.basename(msg_data["docs"]["docx"]), key=f"now_d_{ts}")
+            with open(msg_data["docs"]["xlsx"], "rb") as f:
+                dcols[1].download_button("📊 Excel (.xlsx)", f, file_name=os.path.basename(msg_data["docs"]["xlsx"]), key=f"now_x_{ts}")
+
+        st.session_state.messages.append(msg_data)
